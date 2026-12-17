@@ -15,8 +15,11 @@
 *.mod*
 *.ko
 *.cmd
-modules.order
-Module.symvers
-
+*.order
+*.symvers
+*.d
+.tmp_versions/
+pcie_executor
+*.log
+plan*
 build
-db32
