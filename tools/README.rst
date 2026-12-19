@@ -229,8 +229,10 @@ Command                         Behavior
 ``map-bar <bdf> <N[:off[:len]]>`` Map a memory BAR window and read the first dword.
 ``fb-demo [bdf]``               Write/read 16 bytes at framebuffer offset 1GiB
                                 (default ``0000:08:00.0``; largest prefetchable BAR).
-``gpu-mem-size <bdf>``          AMD GPU: FB size from ``CONFIG_MEMSIZE`` (bound).
+``gpu-mem-size <bdf> [bar]``    AMD GPU: FB size from ``CONFIG_MEMSIZE``; BAR0
+                                uses that FB size, other BARs use PCI BAR length.
 ``gpu-fb-xfer <bdf> ...``       AMD GPU: SDMA H2D/D2H to an FB offset (bound).
+                                Last arg: ``<bytes>``, binary file, or hex (H2D).
 =============================== ===============================================
 
 Examples (typed at the ``pcie`` prompt)::
@@ -242,8 +244,12 @@ Examples (typed at the ``pcie`` prompt)::
     fb-demo
     fb-demo 0000:08:00.0
     gpu-mem-size 0000:08:00.0
+    gpu-mem-size 0000:08:00.0 2
     gpu-fb-xfer 0000:08:00.0 h2d 0x40000000 4096
+    gpu-fb-xfer 0000:08:00.0 h2d 0x40000000 payload.bin
+    gpu-fb-xfer 0000:08:00.0 h2d 0x40000000 01020304aabbccdd
     gpu-fb-xfer 0000:08:00.0 d2h 0x40000000 64
+    gpu-fb-xfer 0000:08:00.0 d2h 0x40000000 out.bin   # file must exist; size = length
 
 Device interface
 ----------------

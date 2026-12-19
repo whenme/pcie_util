@@ -11,7 +11,11 @@
  * Copyright Advanced Micro Devices, Inc. All rights reserved.
  */
 
+#include <linux/version.h>
 #include <linux/fs.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
+#include <linux/fs_context.h>
+#endif
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/kmod.h>
@@ -25,7 +29,6 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
-#include <linux/version.h>
 
 #include "pcie_internal.h"
 
@@ -517,6 +520,18 @@ static struct inode *pciefs_make_inode(struct super_block *sb, umode_t mode)
 	return inode;
 }
 
+/* 6.16+: lookup_one_len() became lookup_noperm(struct qstr *, ...). */
+static struct dentry *pciefs_lookup(struct dentry *parent, const char *name)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
+	struct qstr qname = QSTR(name);
+
+	return lookup_noperm(&qname, parent);
+#else
+	return lookup_one_len(name, parent, strlen(name));
+#endif
+}
+
 static struct dentry *pciefs_create_file(struct dentry *parent, const char *name,
 					 umode_t mode, const struct file_operations *fops,
 					 void *private)
@@ -525,7 +540,7 @@ static struct dentry *pciefs_create_file(struct dentry *parent, const char *name
 	struct inode *inode;
 
 	inode_lock(d_inode(parent));
-	dentry = lookup_one_len(name, parent, strlen(name));
+	dentry = pciefs_lookup(parent, name);
 	if (IS_ERR(dentry)) {
 		inode_unlock(d_inode(parent));
 		return dentry;
@@ -544,8 +559,12 @@ static struct dentry *pciefs_create_file(struct dentry *parent, const char *name
 	}
 	inode->i_fop = fops;
 	inode->i_private = private;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
+	d_make_persistent(dentry, inode);
+#else
 	d_instantiate(dentry, inode);
 	dget(dentry);
+#endif
 	inode_unlock(d_inode(parent));
 	return dentry;
 }
@@ -556,7 +575,7 @@ static struct dentry *pciefs_create_dir(struct dentry *parent, const char *name)
 	struct inode *inode;
 
 	inode_lock(d_inode(parent));
-	dentry = lookup_one_len(name, parent, strlen(name));
+	dentry = pciefs_lookup(parent, name);
 	if (IS_ERR(dentry)) {
 		inode_unlock(d_inode(parent));
 		return dentry;
@@ -576,9 +595,13 @@ static struct dentry *pciefs_create_dir(struct dentry *parent, const char *name)
 	inode->i_op = &simple_dir_inode_operations;
 	inode->i_fop = &simple_dir_operations;
 	inc_nlink(inode);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
+	d_make_persistent(dentry, inode);
+#else
 	d_instantiate(dentry, inode);
-	inc_nlink(d_inode(parent));
 	dget(dentry);
+#endif
+	inc_nlink(d_inode(parent));
 	inode_unlock(d_inode(parent));
 	return dentry;
 }
@@ -599,7 +622,9 @@ static void pciefs_remove_dentry(struct dentry *dentry)
 		dput(dentry);
 	}
 	inode_unlock(d_inode(parent));
-	dput(dentry); /* drop creator ref */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
+	dput(dentry); /* drop creator ref; 7.0+ simple_unlink uses d_make_discardable */
+#endif
 }
 
 static void pciefs_remove_dir(struct dentry *dentry)
@@ -618,20 +643,34 @@ static void pciefs_remove_dir(struct dentry *dentry)
 		dput(dentry);
 	}
 	inode_unlock(d_inode(parent));
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
 	dput(dentry);
+#endif
 }
 
 static const struct super_operations pciefs_super_ops = {
 	.statfs = simple_statfs,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
+	.drop_inode = inode_just_drop,
+#else
 	.drop_inode = generic_delete_inode,
+#endif
 };
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
+static int pciefs_fill_super(struct super_block *sb, struct fs_context *fc)
+{
+	struct inode *inode;
+
+	(void)fc;
+#else
 static int pciefs_fill_super(struct super_block *sb, void *data, int silent)
 {
 	struct inode *inode;
 
 	(void)data;
 	(void)silent;
+#endif
 
 	sb->s_blocksize = PAGE_SIZE;
 	sb->s_blocksize_bits = PAGE_SHIFT;
@@ -653,6 +692,23 @@ static int pciefs_fill_super(struct super_block *sb, void *data, int silent)
 	return 0;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
+static int pciefs_get_tree(struct fs_context *fc)
+{
+	/* One shared superblock so kern_mount and /dev/pcie see the same tree. */
+	return get_tree_single(fc, pciefs_fill_super);
+}
+
+static const struct fs_context_operations pciefs_context_ops = {
+	.get_tree = pciefs_get_tree,
+};
+
+static int pciefs_init_fs_context(struct fs_context *fc)
+{
+	fc->ops = &pciefs_context_ops;
+	return 0;
+}
+#else
 static struct dentry *pciefs_mount(struct file_system_type *fs_type, int flags,
 				   const char *dev_name, void *data)
 {
@@ -660,6 +716,7 @@ static struct dentry *pciefs_mount(struct file_system_type *fs_type, int flags,
 	/* One shared superblock so kern_mount and /dev/pcie see the same tree. */
 	return mount_single(fs_type, flags, data, pciefs_fill_super);
 }
+#endif
 
 /*
  * owner stays NULL so a mount of /dev/pcie does not pin the module. Open file
@@ -670,8 +727,13 @@ static struct dentry *pciefs_mount(struct file_system_type *fs_type, int flags,
 static struct file_system_type pciefs_fs_type = {
 	.owner = NULL,
 	.name = "pciefs",
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
+	.init_fs_context = pciefs_init_fs_context,
+	.kill_sb = kill_anon_super,
+#else
 	.mount = pciefs_mount,
 	.kill_sb = kill_litter_super,
+#endif
 };
 
 /* ---- entry lifecycle ---- */

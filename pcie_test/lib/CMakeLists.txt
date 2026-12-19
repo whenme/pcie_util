@@ -1,5 +1,6 @@
 add_library(pcie_lib STATIC
-  pcie_lib.cpp)
+  pcie_lib.cpp
+  pcie_util.cpp)
 
 target_include_directories(pcie_lib
   PUBLIC

@@ -5,11 +5,12 @@
  *
  * Commands (after entering the pcie menu):
  *   list-device
+ *   show-pci-tree
  *   show-device <bdf>
  *   map-bar <bdf> <N[:offset[:length]]>
  *   fb-demo [bdf]
- *   gpu-mem-size <bdf>
- *   gpu-fb-xfer <bdf> <h2d|d2h> <fb_offset> <bytes>
+ *   gpu-mem-size <bdf> [bar]
+ *   gpu-fb-xfer <bdf> <h2d|d2h> <fb_offset> <bytes|file|hex>
  *
  * Copyright Advanced Micro Devices, Inc. All rights reserved.
  */
